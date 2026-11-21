@@ -1,5 +1,7 @@
 # Orbit report API
 
+The reference for the flow, the shared key, and the stored snapshot is [docs/how-it-works.md](docs/how-it-works.md).
+
 This service stores reports. The Orbit phone never calls it. The Orbit API (`Orbit-App` `backend`) accepts the report from the signed-in user, freezes a copy of what was reported, and sends that copy here.
 
 A later edit or delete in Orbit does not change a report that is already stored.
