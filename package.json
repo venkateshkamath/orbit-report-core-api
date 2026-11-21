@@ -1,0 +1,25 @@
+{
+  "name": "orbit-report-core-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stores Orbit user, catchup, and message reports. Called by the Orbit mobile backend with a service key.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "jest"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mongoose": "^8.6.0"
+  },
+  "devDependencies": {
+    "jest": "^30.3.0",
+    "mongodb-memory-server": "^11.0.1",
+    "supertest": "^7.2.2"
+  }
+}
