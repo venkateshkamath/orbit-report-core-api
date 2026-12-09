@@ -13,5 +13,10 @@ function asyncRoute(fn) {
 
 router.post(API_ENDPOINTS.createReport.path, requireApiKey, asyncRoute(reportsHandler.createReport));
 router.get(API_ENDPOINTS.listReports.path, requireApiKey, asyncRoute(reportsHandler.getReports));
+router.patch(
+  API_ENDPOINTS.changeReportStatus.path,
+  requireApiKey,
+  asyncRoute(reportsHandler.updateReportStatus),
+);
 
 module.exports = router;

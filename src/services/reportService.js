@@ -1,4 +1,4 @@
-const { Report, TARGET_TYPES, REPORT_TYPES, reportId } = require('../models/report');
+const { Report, STATUSES, TARGET_TYPES, REPORT_TYPES, reportId } = require('../models/report');
 
 function readReport(body) {
   const reporterId = body?.reporter?.id;
@@ -39,7 +39,7 @@ function readReport(body) {
       description,
       screenshot,
       snapshot,
-      status: 'open',
+      status: 'pending',
     },
   };
 }
@@ -63,6 +63,13 @@ function present(row) {
     screenshot: row.screenshot,
     snapshot: row.snapshot,
     status: row.status,
+    status_history: (row.status_history || []).map((entry) => ({
+      from: entry.from,
+      to: entry.to,
+      admin: entry.admin,
+      note: entry.note,
+      at: entry.at,
+    })),
     created_at: row.created_at,
   };
 }
@@ -135,4 +142,42 @@ async function listReports({ status, targetType } = {}) {
   };
 }
 
-module.exports = { submitReport, listReports };
+/**
+ * Move a report to another status and record who did it. Any status can follow any other,
+ * so a mistake can be undone. The write only applies if the status is still the one the
+ * admin was looking at, so two admins cannot silently overwrite each other.
+ */
+async function changeStatus(id, body) {
+  const status = body?.status;
+  const admin = typeof body?.admin === 'string' ? body.admin.trim() : '';
+  const note = typeof body?.note === 'string' ? body.note.trim() : '';
+
+  if (!STATUSES.includes(status)) {
+    return { ok: false, httpStatus: 400, error: `status must be one of: ${STATUSES.join(', ')}.` };
+  }
+  if (!admin) {
+    return { ok: false, httpStatus: 400, error: 'admin is required.' };
+  }
+  if (note.length > 500) {
+    return { ok: false, httpStatus: 400, error: 'note must be 500 characters or fewer.' };
+  }
+
+  const row = await Report.findById(id).lean();
+  if (!row) return { ok: false, httpStatus: 404, error: 'Report not found.' };
+  if (row.status === status) {
+    return { ok: false, httpStatus: 409, error: 'The report already has this status.' };
+  }
+
+  const entry = { from: row.status, to: status, admin, note, at: new Date() };
+  const updated = await Report.findOneAndUpdate(
+    { _id: id, status: row.status },
+    { $set: { status }, $push: { status_history: entry } },
+    { new: true },
+  ).lean();
+  if (!updated) {
+    return { ok: false, httpStatus: 409, error: 'The report was changed by someone else. Reload and try again.' };
+  }
+  return { ok: true, httpStatus: 200, report: present(updated) };
+}
+
+module.exports = { submitReport, listReports, changeStatus };

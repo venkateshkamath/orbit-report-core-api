@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const config = require('./config');
 const { createApp } = require('./app');
+const { migrateLegacyStatuses } = require('./models/report');
+const { startBanReactivationJob } = require('./jobs/banReactivation');
 
 async function start() {
   if (!config.REPORT_API_KEY) {
@@ -8,10 +10,12 @@ async function start() {
   }
 
   await mongoose.connect(config.MONGODB_URI);
+  await migrateLegacyStatuses();
   const app = createApp();
   app.listen(config.PORT, () => {
     console.log(`[report-api] listening on ${config.PORT}`);
   });
+  startBanReactivationJob();
 }
 
 start().catch((error) => {
