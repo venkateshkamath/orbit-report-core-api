@@ -52,6 +52,18 @@ beforeEach(async () => {
 });
 
 describe('POST /reports', () => {
+  test('parallel redelivery keeps exactly one entry per catchup reporter', async () => {
+    const submit = (id) => request(app).post(API_ENDPOINTS.createReport.path)
+      .set('x-api-key', process.env.REPORT_API_KEY)
+      .send(reportBody({ reporter: { id, name: 'Test reporter' } }));
+    const replies = await Promise.all(Array.from({ length: 18 }, (_, i) => submit('user-' + (i % 3))));
+    expect(replies.filter(r => r.status === 201)).toHaveLength(1);
+    expect(replies.filter(r => r.status === 200)).toHaveLength(17);
+    const rows = await mongoose.connection.collection('reports').find({}).toArray();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].reporters.map(r => r.id).sort()).toEqual(['user-0', 'user-1', 'user-2']);
+  });
+
   test('rejects a call with no service key', async () => {
     const res = await request(app).post(API_ENDPOINTS.createReport.path).send(reportBody());
     expect(res.status).toBe(401);

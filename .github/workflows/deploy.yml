@@ -1,0 +1,93 @@
+name: Deploy reports API
+on:
+  push:
+    branches: [release-prod]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-orbit-reports
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/release-prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Cache the MongoDB test binary before Jest starts its hook timer
+        run: node -e "require('mongodb-memory-server').MongoBinary.getPath()"
+      - run: npm test -- --runInBand
+
+  deploy:
+    needs: test
+    # Repository variable stays unset until IAM isolation and Atlas capacity are verified.
+    if: github.ref == 'refs/heads/release-prod' && vars.REPORTS_DEPLOY_ENABLED == 'true'
+    # The production environment also restricts deployments to release-prod.
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FUNCTION: prod-orbit-reports-api
+      BASE_URL: https://reports.joinorbit.org
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Package only the handler and production dependencies
+        run: |
+          npm ci --omit=dev --ignore-scripts
+          node -e "require('./src/lambda')"
+          zip -qr "$RUNNER_TEMP/reports.zip" src package.json node_modules
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          aws-region: ap-south-1
+          allowed-account-ids: '634972096320'
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: reports-${{ github.run_id }}
+      - name: Publish a version, promote live and check the custom domain
+        shell: bash
+        run: |
+          set -euo pipefail
+          alias_args=(--function-name "$FUNCTION" --name live)
+          current=$(aws lambda get-alias "${alias_args[@]}")
+          previous=$(jq -er .FunctionVersion <<< "$current")
+          revision=$(jq -er .RevisionId <<< "$current")
+          version=$(aws lambda update-function-code --function-name "$FUNCTION" \
+            --zip-file "fileb://$RUNNER_TEMP/reports.zip" --publish --query Version --output text)
+          [[ "$version" =~ ^[0-9]+$ ]]
+          aws lambda wait function-updated --function-name "$FUNCTION"
+          echo "Promoting $version from $previous"
+          promoted=$(aws lambda update-alias "${alias_args[@]}" --function-version "$version" \
+            --revision-id "$revision" --query RevisionId --output text)
+
+          # Wait for alias propagation, check public liveness and reject unauthenticated reads.
+          for attempt in {1..6}; do
+            sleep 5
+            if curl -fsS --max-time 12 "$BASE_URL/health" | jq -e '.ok == true' >/dev/null &&
+               [[ "$(curl -sS --max-time 12 -o /dev/null -w '%{http_code}' "$BASE_URL/reports")" == 401 ]]; then
+              exit 0
+            fi
+          done
+
+          echo "::error::Smoke checks failed. Restoring $previous if live is still unchanged."
+          aws lambda update-alias "${alias_args[@]}" --function-version "$previous" \
+            --revision-id "$promoted" --query FunctionVersion
+          exit 1

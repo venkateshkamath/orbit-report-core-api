@@ -85,20 +85,18 @@ function reporterEntry(doc) {
   };
 }
 
-function alreadyReported(row, reporterId) {
-  if (row.reporter?.id === reporterId) return true;
-  return (row.reporters || []).some((entry) => entry.id === reporterId);
-}
-
 async function keepExisting(row) {
   return { ok: true, httpStatus: 200, id: row._id, reportStatus: row.status };
 }
 
 async function appendCatchupReporter(row, doc) {
   const entry = reporterEntry(doc);
-  if (!alreadyReported(row, entry.id)) {
-    await Report.updateOne({ _id: row._id }, { $push: { reporters: entry } });
-  }
+  // Duplicate SQS deliveries can observe the same row concurrently. MongoDB
+  // must recheck the reporter ID as part of the write, including legacy rows.
+  await Report.updateOne(
+    { _id: row._id, 'reporter.id': { $ne: entry.id }, 'reporters.id': { $ne: entry.id } },
+    { $push: { reporters: entry } },
+  );
   const stored = await Report.findById(row._id).lean();
   return keepExisting(stored);
 }
