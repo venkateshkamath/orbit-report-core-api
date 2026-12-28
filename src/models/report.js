@@ -3,7 +3,15 @@ const mongoose = require('mongoose');
 
 const TARGET_TYPES = ['user', 'catchup', 'message'];
 const REPORT_TYPES = ['spam', 'harassment', 'inappropriate', 'scam', 'other'];
-const STATUSES = ['open', 'reviewed', 'actioned', 'dismissed'];
+const STATUSES = ['pending', 'under_review', 'resolved', 'action_taken'];
+
+/** Values stored before the lifecycle was renamed. See migrateLegacyStatuses. */
+const LEGACY_STATUSES = {
+  open: 'pending',
+  reviewed: 'under_review',
+  actioned: 'action_taken',
+  dismissed: 'resolved',
+};
 
 /**
  * Same derivation as the mobile backend.
@@ -40,16 +48,37 @@ const reportSchema = new mongoose.Schema(
       },
     ],
     snapshot: { type: mongoose.Schema.Types.Mixed, required: true },
-    status: { type: String, enum: STATUSES, default: 'open' },
+    status: { type: String, enum: STATUSES, default: 'pending' },
+    status_history: [
+      {
+        _id: false,
+        from: { type: String, enum: STATUSES, required: true },
+        to: { type: String, enum: STATUSES, required: true },
+        admin: { type: String, required: true },
+        note: { type: String, default: '', maxlength: 500 },
+        at: { type: Date, required: true },
+      },
+    ],
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } },
 );
 
 reportSchema.index({ 'reporter.id': 1, target_type: 1, target_id: 1 }, { unique: true });
 
+const Report = mongoose.models.Report || mongoose.model('Report', reportSchema);
+
+/** One-off, safe to repeat: moves reports saved with the old status names to the new ones. */
+async function migrateLegacyStatuses() {
+  for (const [legacy, current] of Object.entries(LEGACY_STATUSES)) {
+    await Report.collection.updateMany({ status: legacy }, { $set: { status: current } });
+  }
+}
+
 module.exports = {
+  STATUSES,
+  migrateLegacyStatuses,
   TARGET_TYPES,
   REPORT_TYPES,
   reportId,
-  Report: mongoose.models.Report || mongoose.model('Report', reportSchema),
+  Report,
 };
