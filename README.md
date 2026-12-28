@@ -11,9 +11,9 @@ A later edit or delete in Orbit does not change a report that is already stored.
 ## Flow
 
 1. The app sends `POST /api/reports` to the Orbit API with the user's access token. The body is only the target, a report type, an optional description, and an optional screenshot URL.
-2. The Orbit API reads the live user, catchup, or message and builds a `snapshot`. It answers the app with `202` before this service is called.
-3. The Orbit API `POST`s the snapshot here with the `x-api-key` header. `REPORT_API_KEY` must be the same value in both services. A user JWT is rejected.
-4. A dropped call or a `5xx` is retried twice by the Orbit API. A `4xx` is not retried.
+2. Once queue submission is enabled, the Orbit API freezes a snapshot and waits for SQS to acknowledge it before returning `202`. Oversized submissions return `413`. An unavailable queue returns `503`.
+3. A dedicated Orbit-App worker posts the queued snapshot here with the `x-api-key` header. The worker and service share `REPORT_API_KEY`.
+4. The worker verifies the receipt ID. SQS retries transient failures. Permanent rejections and exhausted retries go to the reports dead-letter queue.
 
 ## What is stored
 
@@ -43,7 +43,7 @@ All routes except health require `x-api-key`.
 
 `GET /reports` lists the latest 50. Optional query: `status`, `target_type`.
 
-Status values are `open`, `reviewed`, `actioned`, and `dismissed`. New reports start as `open`. Nothing in this service changes status yet.
+New reports start as `pending`. Other statuses are `under_review`, `resolved` and `action_taken`. The standalone server retains status updates, migration and optional ban reactivation. The Lambda exposes only the three routes above. Keep the dashboard disconnected during mobile rollout.
 
 ## Run locally
 
@@ -57,7 +57,7 @@ npm run dev
 
 The server listens on port `8010`. `npm test` uses an in-memory MongoDB.
 
-The Orbit API expects:
+For a local worker test, use the following settings in the worker process. The Orbit API producer needs its own `REPORT_QUEUE_URL`.
 
 ```
 REPORT_API_URL=http://localhost:8010

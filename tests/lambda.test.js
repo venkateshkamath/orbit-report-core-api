@@ -36,6 +36,7 @@ beforeEach(() => {
   mongoose = require('mongoose');
   handler = require('../src/lambda').handler;
   process.env.SSM_SECRET_PREFIX = prefix;
+  process.env.REPORT_DB_POOL_SIZE = '2';
   delete process.env.REPORT_API_KEY;
   delete process.env.MONGODB_URI;
   mockSend.mockReset().mockResolvedValue({ Parameters: parameters });
@@ -71,6 +72,13 @@ test('fails closed for missing, blank or unencrypted secrets and retries initial
   } });
 });
 
+test('keeps PATCH private and rejects anonymous traffic before opening MongoDB', async () => {
+  expect((await handler(event('PATCH', '/reports/id/status', { 'x-api-key': key }))).statusCode).toBe(404);
+  expect(mockSend).not.toHaveBeenCalled();
+  expect((await handler(event('GET', '/reports'))).statusCode).toBe(401);
+  expect(mongoose.connect).not.toHaveBeenCalled();
+});
+
 test('adapts HTTP API v2, retries Mongo failures, and reuses the warm connection', async () => {
   const connect = mongoose.connect.mockRejectedValueOnce(new Error(uri + key));
   const post = event('POST', '/reports', { 'x-api-key': key }, {});
@@ -82,6 +90,6 @@ test('adapts HTTP API v2, retries Mongo failures, and reuses the warm connection
   expect((await handler(event('POST', '/reports', {}, {}))).statusCode).toBe(401);
   expect((await handler(health)).statusCode).toBe(200);
   expect(connect).toHaveBeenCalledTimes(2);
-  expect(connect).toHaveBeenCalledWith(uri, expect.objectContaining({ maxPoolSize: 5 }));
+  expect(connect).toHaveBeenCalledWith(uri, expect.objectContaining({ maxPoolSize: 2 }));
   expect(mockSend).toHaveBeenCalledTimes(1);
 });

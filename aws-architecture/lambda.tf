@@ -68,21 +68,23 @@ data "archive_file" "placeholder" {
 }
 
 resource "aws_lambda_function" "reports" {
-  function_name    = local.name
-  role             = aws_iam_role.runtime.arn
-  runtime          = "nodejs26.x"
-  architectures    = ["arm64"]
-  handler          = "src/lambda.handler"
-  filename         = data.archive_file.placeholder.output_path
-  source_code_hash = data.archive_file.placeholder.output_base64sha256
-  publish          = true
-  memory_size      = 512
-  timeout          = 15
+  function_name                  = local.name
+  role                           = aws_iam_role.runtime.arn
+  runtime                        = "nodejs26.x"
+  architectures                  = ["arm64"]
+  handler                        = "src/lambda.handler"
+  filename                       = data.archive_file.placeholder.output_path
+  source_code_hash               = data.archive_file.placeholder.output_base64sha256
+  publish                        = true
+  memory_size                    = 512
+  timeout                        = 15
+  reserved_concurrent_executions = var.reports_capacity.lambda_concurrency
 
   environment {
     variables = {
-      NODE_ENV          = "production"
-      SSM_SECRET_PREFIX = local.ssm_prefix
+      NODE_ENV            = "production"
+      SSM_SECRET_PREFIX   = local.ssm_prefix
+      REPORT_DB_POOL_SIZE = tostring(var.reports_capacity.mongo_pool_size)
     }
   }
 
