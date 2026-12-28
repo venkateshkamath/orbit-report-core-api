@@ -28,6 +28,23 @@ provider "aws" {
   }
 }
 
+variable "reports_capacity" {
+  description = "Required production limits after checking Atlas headroom and report traffic. No unbounded fallback."
+  type = object({
+    lambda_concurrency = number
+    mongo_pool_size    = number
+    gateway_rate       = number
+    gateway_burst      = number
+  })
+  nullable = false
+  validation {
+    condition = alltrue([
+      for value in values(var.reports_capacity) : try(value > 0 && value == floor(value), false)
+    ])
+    error_message = "Set all four capacity limits to positive integers."
+  }
+}
+
 locals {
   name       = "prod-orbit-reports-api"
   domain     = "reports.joinorbit.org"

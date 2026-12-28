@@ -24,4 +24,4 @@ function requireApiKey(req, res, next) {
   next();
 }
 
-module.exports = { requireApiKey };
+module.exports = { requireApiKey, keysMatch };
