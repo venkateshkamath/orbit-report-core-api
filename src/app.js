@@ -10,7 +10,8 @@ function createApp() {
   });
   app.use(reports);
   app.use((error, req, res, next) => {
-    console.error('[report-api]', error);
+    // Parser and database errors can include request bodies or connection details.
+    console.error('[report-api] request failed');
     if (res.headersSent) {
       next(error);
       return;

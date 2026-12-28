@@ -1,3 +1,13 @@
 node_modules
 .env
 coverage
+.env.*
+!.env.example
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfvars.json
+backend.hcl
+*.tfplan
+*.zip
+crash*.log
