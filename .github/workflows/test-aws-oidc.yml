@@ -1,0 +1,42 @@
+name: Test reports AWS OIDC
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/release-prod'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Check selected role
+        env:
+          ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          if [[ "$ROLE_ARN" != 'arn:aws:iam::634972096320:role/prod-orbit-reports-github-deployer' ]]; then
+            echo "::error::Check AWS_ROLE_ARN in the production environment."
+            exit 1
+          fi
+      - name: Authenticate using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          aws-region: ap-south-1
+          allowed-account-ids: '634972096320'
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: reports-check-${{ github.run_id }}
+          role-duration-seconds: 900
+      - name: Verify AWS identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$(aws sts get-caller-identity --query Arn --output text)
+          expected="arn:aws:sts::634972096320:assumed-role/prod-orbit-reports-github-deployer/reports-check-$GITHUB_RUN_ID"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Unexpected AWS identity."
+            exit 1
+          fi
+          echo "OIDC verified for the reports deployment role."
