@@ -16,10 +16,24 @@ run "deployer_contract" {
   }
 
   assert {
-    condition = alltrue([
-      for statement in jsondecode(aws_iam_role_policy.deployer.policy).Statement :
-      contains([local.function_arn, "${local.function_arn}:live"], statement.Resource)
-    ])
-    error_message = "The reports deployer must never gain access to base functions."
+    condition = jsondecode(aws_iam_role_policy.deployer.policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Effect   = "Allow"
+          Action   = ["lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion"]
+          Resource = "arn:aws:lambda:ap-south-1:634972096320:function:prod-orbit-reports-api"
+        },
+        {
+          Effect = "Allow"
+          Action = ["lambda:GetAlias", "lambda:UpdateAlias"]
+          Resource = [
+            "arn:aws:lambda:ap-south-1:634972096320:function:prod-orbit-reports-api",
+            "arn:aws:lambda:ap-south-1:634972096320:function:prod-orbit-reports-api:live"
+          ]
+        }
+      ]
+    }
+    error_message = "Require the reports function ARN for alias operations and exclude all other functions."
   }
 }
