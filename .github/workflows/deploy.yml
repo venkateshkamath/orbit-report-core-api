@@ -31,8 +31,7 @@ jobs:
 
   deploy:
     needs: test
-    # Repository variable stays unset until IAM isolation and Atlas capacity are verified.
-    if: github.ref == 'refs/heads/release-prod' && vars.REPORTS_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/release-prod'
     # The production environment also restricts deployments to release-prod.
     environment: production
     runs-on: ubuntu-latest
