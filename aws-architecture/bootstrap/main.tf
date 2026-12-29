@@ -72,9 +72,10 @@ resource "aws_iam_role_policy" "deployer" {
         Resource = local.function_arn
       },
       {
+        # Lambda checks the function ARN even when the CLI passes --name live.
         Effect   = "Allow"
         Action   = ["lambda:GetAlias", "lambda:UpdateAlias"]
-        Resource = "${local.function_arn}:live"
+        Resource = [local.function_arn, "${local.function_arn}:live"]
       }
     ]
   })
