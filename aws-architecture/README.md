@@ -25,7 +25,7 @@ foreach ($stack in 'aws-architecture/bootstrap', 'aws-architecture') {
 
 ## Gates before provisioning
 
-1. Leave the **repository variable** `REPORTS_DEPLOY_ENABLED` unset. In Orbit-App, promote H01 alone to `release-aws`, review and apply its bootstrap policy and verify all 120 IAM simulation checks against the live roles. The base deployer may manage only the four existing functions and `report-dispatch-worker`. The reports deployer may manage only `prod-orbit-reports-api` and its live alias. Merging into develop does not update AWS.
+1. In Orbit-App, promote H01 alone to `release-aws`, review and apply its bootstrap policy and verify all 120 IAM simulation checks against the live roles. The base deployer may manage only the four existing functions and `report-dispatch-worker`. The reports deployer may manage only `prod-orbit-reports-api` and its live alias. Merging into develop does not update AWS.
 2. Confirm the existing reports bootstrap output `deployer_role_arn` matches the GitHub **production** environment secret `AWS_ROLE_ARN` (`arn:aws:iam::634972096320:role/prod-orbit-reports-github-deployer`). Restrict this environment to `release-prod` and zero tags. The trust policy requires audience `sts.amazonaws.com` and subject `repo:venkateshkamath@48375542/orbit-report-core-api@1466886692:environment:production`. Keep the environment rule in place because this subject omits the branch.
 3. Confirm all three SSM SecureStrings use `alias/aws/ssm`. The reports Lambda reads `/orbit-reports/prod/MONGODB_URI` and `/orbit-reports/prod/REPORT_API_KEY`. Only the dispatch worker needs the matching `/orbit/prod/REPORT_API_KEY` in Orbit-App. Keep values out of Terraform, CI, queue payloads and logs.
 4. Confirm Atlas tier, auto-pause, cluster sharing, nodes, per-node limit and peak connections, other clients, storage, operation limits, reports-only DB user scope, network access from Lambda and expected peak traffic. Account for monitoring sockets and overlapping environments during promotions. Verify regional Lambda concurrency headroom for both stacks. Review worker throughput, API throttles and MongoDB limits together.
@@ -46,7 +46,7 @@ terraform -chdir=aws-architecture plan -input=false -var-file=prod.tfvars -out=r
 
 Verify the account and default workspace, approved capacity values and resources. Stop for unexpected replacements, deletes or changes to shared resources. Only after approval, run `terraform -chdir=aws-architecture apply reports.tfplan`. Allow time for ACM and DNS. The initial alias serves 503 until the first release and may trigger a 5xx alarm.
 
-Once the stack is ready and the gated workflow is on `release-prod`, set `REPORTS_DEPLOY_ENABLED=true` at repository level. Run **Deploy reports API** on that branch. Future pushes there also deploy while enabled. CI tests and packages Node 26, assumes the reports role through OIDC, publishes a version and moves `live`. Publish again after changing Lambda environment settings.
+Confirm Atlas readiness and stack provisioning before merging into `release-prod`. Every push to that branch, including a PR merge, automatically starts **Deploy reports API**. After the tests pass and the GitHub production environment rules are satisfied, CI packages Node 26, assumes the reports role through OIDC, publishes a version and moves `live`. Publish again after changing Lambda environment settings.
 
 - Check public `GET /health` for 200 and `{"ok":true}`. This verifies initialization, including SSM on cold starts. It skips MongoDB.
 - Anonymous `GET /reports` must return 401 before DB connection. Only these two routes and authenticated `POST /reports` are configured. Leave PATCH and dashboard access disconnected.
@@ -56,7 +56,7 @@ Once the stack is ready and the gated workflow is on `release-prod`, set `REPORT
 
 ## Recovery
 
-Disable further deploys by clearing the repository variable. CI tries to restore the previous alias version if smoke checks fail. After an interruption, inspect the alias and confirm the prior version before any manual rollback.
+To pause new deployments, disable **Deploy reports API** in GitHub Actions and check for runs already in progress. CI tries to restore the previous alias version if smoke checks fail. After an interruption, inspect the alias and confirm the prior version before any manual rollback.
 
 ```powershell
 aws lambda get-alias --function-name prod-orbit-reports-api --name live --region ap-south-1
