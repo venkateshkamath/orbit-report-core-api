@@ -22,6 +22,7 @@ function isExpired(ban, now) {
 
 async function callOrbit(path, { body, fetchImpl, baseUrl, apiKey }) {
   const res = await fetchImpl(`${baseUrl}${path}`, {
+    redirect: 'error',
     method: body ? 'POST' : 'GET',
     headers: {
       'x-api-key': apiKey,
@@ -46,7 +47,7 @@ async function reactivateExpiredBans({
   now = new Date(),
   fetchImpl = fetch,
   baseUrl = config.ORBIT_API_URL,
-  apiKey = process.env.REPORT_API_KEY || config.REPORT_API_KEY,
+  apiKey = process.env.BAN_CLEANUP_KEY,
 } = {}) {
   const options = { fetchImpl, baseUrl: baseUrl.replace(/\/+$/, ''), apiKey };
   let total = 0;
@@ -76,8 +77,8 @@ async function run() {
 
 /** Start the schedule, plus one pass now to cover runs missed while the service was down. */
 function startBanReactivationJob() {
-  if (!config.ORBIT_API_URL) {
-    console.warn('[ban-reactivation] ORBIT_API_URL is not set; the job is disabled.');
+  if (!config.ORBIT_API_URL || !process.env.BAN_CLEANUP_KEY || process.env.BAN_CLEANUP_KEY === process.env.REPORT_API_KEY) {
+    console.warn('[ban-reactivation] Missing endpoint or dedicated credential; the job is disabled.');
     return null;
   }
   const task = cron.schedule(config.BAN_REACTIVATION_CRON, run, { timezone: 'UTC', noOverlap: true });

@@ -1,4 +1,4 @@
-const { submitReport, listReports, changeStatus } = require('../services/reportService');
+const { submitReport, listReports, getReport, changeStatus } = require('../services/reportService');
 
 async function createReport(req, res) {
   const result = await submitReport(req.body);
@@ -11,10 +11,18 @@ async function createReport(req, res) {
 
 async function getReports(req, res) {
   const page = await listReports({
+    outstanding: req.query.outstanding === 'true',
     status: req.query.status,
     targetType: req.query.target_type,
   });
+  if (page.error) return res.status(400).json(page);
   res.json(page);
+}
+
+async function getDetail(req, res) {
+  const report = await getReport(req.params.id);
+  if (!report) return res.status(404).json({ error: 'Report not found.' });
+  res.json({ report });
 }
 
 async function updateReportStatus(req, res) {
@@ -26,4 +34,4 @@ async function updateReportStatus(req, res) {
   res.json({ report: result.report });
 }
 
-module.exports = { createReport, getReports, updateReportStatus };
+module.exports = { createReport, getReports, getDetail, updateReportStatus };

@@ -43,8 +43,14 @@ resource "aws_apigatewayv2_integration" "reports" {
   timeout_milliseconds   = 16000
 }
 
+variable "enable_report_status_updates" {
+  type        = bool
+  default     = false
+  description = "Allow the status credential to change reports on the published API."
+}
+
 resource "aws_apigatewayv2_route" "reports" {
-  for_each  = toset(["GET /health", "GET /reports", "POST /reports"])
+  for_each  = toset(["GET /health", "GET /reports", "POST /reports", "GET /reports/{id}", "PATCH /reports/{id}/status", "GET /reports/{id}/evidence/{token}"])
   api_id    = aws_apigatewayv2_api.reports.id
   route_key = each.key
   target    = "integrations/${aws_apigatewayv2_integration.reports.id}"

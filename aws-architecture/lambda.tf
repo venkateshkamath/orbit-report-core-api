@@ -21,7 +21,7 @@ data "aws_kms_alias" "ssm" {
 
 locals {
   secret_arns = [
-    for key in ["MONGODB_URI", "REPORT_API_KEY"] :
+    for key in ["MONGODB_URI", "REPORT_API_KEY", "REPORT_READ_KEY", "REPORT_STATUS_KEY", "EVIDENCE_SIGNING_KEY"] :
     "arn:aws:ssm:ap-south-1:634972096320:parameter${local.ssm_prefix}${key}"
   ]
 }
@@ -82,9 +82,12 @@ resource "aws_lambda_function" "reports" {
 
   environment {
     variables = {
-      NODE_ENV            = "production"
-      SSM_SECRET_PREFIX   = local.ssm_prefix
-      REPORT_DB_POOL_SIZE = tostring(var.reports_capacity.mongo_pool_size)
+      REPORT_STATUS_UPDATES_ENABLED = tostring(var.enable_report_status_updates)
+      EVIDENCE_DOMAIN               = aws_cloudfront_distribution.evidence.domain_name
+      EVIDENCE_KEY_ID               = aws_cloudfront_public_key.evidence.id
+      NODE_ENV                      = "production"
+      SSM_SECRET_PREFIX             = local.ssm_prefix
+      REPORT_DB_POOL_SIZE           = tostring(var.reports_capacity.mongo_pool_size)
     }
   }
 
