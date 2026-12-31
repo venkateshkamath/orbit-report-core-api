@@ -48,6 +48,7 @@ const reportSchema = new mongoose.Schema(
       },
     ],
     snapshot: { type: mongoose.Schema.Types.Mixed, required: true },
+    revision: { type: Number, default: 1, min: 1 },
     status: { type: String, enum: STATUSES, default: 'pending' },
     status_history: [
       {
@@ -64,6 +65,9 @@ const reportSchema = new mongoose.Schema(
 );
 
 reportSchema.index({ 'reporter.id': 1, target_type: 1, target_id: 1 }, { unique: true });
+
+reportSchema.index({ status: 1, created_at: 1, _id: 1 });
+reportSchema.index({ created_at: -1, _id: -1 });
 
 const Report = mongoose.models.Report || mongoose.model('Report', reportSchema);
 
