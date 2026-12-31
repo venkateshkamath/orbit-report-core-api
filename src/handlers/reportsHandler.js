@@ -1,4 +1,4 @@
-const { submitReport, listReports } = require('../services/reportService');
+const { submitReport, listReports, changeStatus } = require('../services/reportService');
 
 async function createReport(req, res) {
   const result = await submitReport(req.body);
@@ -17,4 +17,13 @@ async function getReports(req, res) {
   res.json(page);
 }
 
-module.exports = { createReport, getReports };
+async function updateReportStatus(req, res) {
+  const result = await changeStatus(req.params.id, req.body);
+  if (!result.ok) {
+    res.status(result.httpStatus).json({ error: result.error });
+    return;
+  }
+  res.json({ report: result.report });
+}
+
+module.exports = { createReport, getReports, updateReportStatus };

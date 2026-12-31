@@ -2,27 +2,28 @@
 
 Reference for anyone working on this service or on the Orbit API that calls it.
 
-## The three pieces
+## Mobile reporting with SQS enabled
 
 | Piece | Repo | Who calls it |
 | --- | --- | --- |
 | Phone | `Orbit-App` `mobile` | The signed-in user |
 | Orbit API | `Orbit-App` `backend` | The phone, with the user's access token |
-| This service | `orbit-report-core-api` | Only the Orbit API, with a shared key |
+| Dispatch worker | `Orbit-App` `backend` | Dedicated SQS event source |
+| This service | `orbit-report-core-api` | Dispatch worker with a shared key |
 
-The phone does not know this service exists. It posts to the Orbit API at `/api/reports`. The Orbit API is the only caller here.
+The phone posts to the Orbit API at `/api/reports`. Keep the dashboard disconnected until its status contract is reviewed.
 
 ## The key
 
-`REPORT_API_KEY` is a shared secret between the Orbit API and this service. It is not a user password and it is not a JWT.
+`REPORT_API_KEY` is shared between the dispatch worker and this service.
 
-- The Orbit API keeps it in `backend/.env`.
-- This service keeps the same string in `.env`.
+- In AWS, the worker reads `/orbit/prod/REPORT_API_KEY` from SSM. The API producer has no need for this key.
+- The reports Lambda reads `/orbit-reports/prod/REPORT_API_KEY`. Local tests can use a synthetic key on both sides.
 - The phone `.env` does not have it. Do not put it in the app, in a client bundle, or in a response to the phone.
 
-On each request the Orbit API sends it as the `x-api-key` header. This service compares that header to its own `REPORT_API_KEY`. A missing header, a wrong value, or a user access token all get `401`. The comparison does not stop at the first different character.
+The worker sends the key in the `x-api-key` header. A missing header, a wrong value or a user access token gets `401` before the Lambda connects to MongoDB.
 
-`REPORT_API_URL` on the Orbit API is where to send the report. Locally that is `http://localhost:8010`. This service does not need that URL. It only needs its own `PORT`, `MONGODB_URI`, and `REPORT_API_KEY`.
+`REPORT_API_URL` on the worker points to this service. Locally that is `http://localhost:8010`.
 
 Use a MongoDB database that is not the Orbit app database. Reports must survive if the live catchup, user, or message is later edited or deleted.
 
@@ -32,12 +33,10 @@ Use a MongoDB database that is not the Orbit app database. Reports must survive 
 2. The phone sends only that choice, plus the id of the user, catchup, or message. It does not send the profile, the event text, or the message body. Those can be faked on the device.
 3. The Orbit API checks the caller is allowed to report that target. A person cannot report themselves. A host cannot report their own catchup. A system chat message cannot be reported. A message can be reported only by someone in that conversation.
 4. The Orbit API reads the live row and builds a `snapshot`. That snapshot is the evidence.
-5. The Orbit API answers the phone `202 { id, status: "accepted" }` immediately.
-6. After that answer, it `POST`s the snapshot to this service. The phone is not waiting on this call.
-7. If the call never lands, or this service returns `5xx`, the Orbit API tries twice more (after 1 second, then after 2 seconds). A `4xx` means the body was rejected, so it is not sent again.
-8. This service writes the document and does not read Orbit again.
-
-The app can say the report was sent while step 6 is still in progress. The `202` means the Orbit API accepted it, not that this service has stored it yet.
+5. The API enforces a 192 KiB snapshot limit and a 240 KiB serialized message limit. It returns `413` for excess size or `503` if submission is disabled or unconfirmed.
+6. After SQS returns a message ID, the API answers the phone `202 { id, status: "accepted" }`. Storage in MongoDB may still be pending.
+7. The worker sends the snapshot to `POST /reports` and checks that the ID in the `200` or `201` receipt matches. The service writes independently of the live Orbit data.
+8. Network failures, mismatched receipts, `408`, `425`, `429` and server errors trigger retries. Other client errors go directly to the dedicated dead-letter queue. A failed quarantine write also triggers a retry.
 
 ## What each snapshot contains
 
@@ -58,7 +57,7 @@ The document id is a sha256 hex string. Both services compute it the same way. I
 
 `reporter`, `report_type`, `description`, and `screenshot` on the document are the first submission. `reporters` is the full list, including that first person.
 
-New reports start as `open`. The other statuses are `reviewed`, `actioned`, and `dismissed`. Nothing here changes status yet.
+New reports start as `pending`. The other statuses are `under_review`, `resolved` and `action_taken`. The standalone server handles legacy status migration and status changes. Lambda does not schedule jobs or expose PATCH.
 
 ## Routes on this service
 
