@@ -1,5 +1,16 @@
 const { Report, STATUSES, TARGET_TYPES, REPORT_TYPES, reportId } = require('../models/report');
 
+const { validId } = require('./evidence');
+const { messageMetadata } = require('./messageMetadata');
+
+// No external media links are returned from a report. Existing public uploads
+// must be migrated separately. Never fetch arbitrary URLs supplied in reports.
+function privateSnapshot(snapshot) {
+  const { avatar, image, events, ...fields } = snapshot || {};
+  if (Array.isArray(events)) fields.events = events.map(({ image: cover, ...event }) => event);
+  return fields;
+}
+
 function readReport(body) {
   const reporterId = body?.reporter?.id;
   const reporterName = body?.reporter?.name;
@@ -7,16 +18,18 @@ function readReport(body) {
   const targetId = body?.target_id;
   const reportType = body?.report_type;
   const description = typeof body?.description === 'string' ? body.description.trim() : '';
-  const screenshot = typeof body?.screenshot === 'string' && body.screenshot ? body.screenshot : null;
+  const screenshot = body?.screenshot ?? null;
+  if (screenshot !== null && !validId(screenshot)) return { error: 'Invalid evidence reference.' };
   const snapshot = body?.snapshot;
 
-  if (!reporterId || typeof reporterId !== 'string' || !reporterName || typeof reporterName !== 'string') {
+  if (!reporterId || typeof reporterId !== 'string' || reporterId.length > 128 ||
+      !reporterName || typeof reporterName !== 'string' || reporterName.length > 256) {
     return { error: 'Reporter id and name are required.' };
   }
   if (!TARGET_TYPES.includes(targetType)) {
     return { error: 'target_type must be user, catchup, or message.' };
   }
-  if (!targetId || typeof targetId !== 'string') {
+  if (!targetId || typeof targetId !== 'string' || targetId.length > 128) {
     return { error: 'target_id is required.' };
   }
   if (!REPORT_TYPES.includes(reportType)) {
@@ -38,7 +51,7 @@ function readReport(body) {
       report_type: reportType,
       description,
       screenshot,
-      snapshot,
+      snapshot: targetType === 'message' ? messageMetadata(snapshot) : snapshot,
       status: 'pending',
     },
   };
@@ -47,21 +60,22 @@ function readReport(body) {
 function present(row) {
   return {
     id: row._id,
+    revision: row.revision ?? 1,
     reporter: row.reporter,
     reporters: (row.reporters || []).map((entry) => ({
       id: entry.id,
       name: entry.name,
       report_type: entry.report_type,
       description: entry.description,
-      screenshot: entry.screenshot,
+      screenshot: validId(entry.screenshot) ? entry.screenshot : null,
       reported_at: entry.reported_at,
     })),
     target_type: row.target_type,
     target_id: row.target_id,
     report_type: row.report_type,
     description: row.description,
-    screenshot: row.screenshot,
-    snapshot: row.snapshot,
+    screenshot: validId(row.screenshot) ? row.screenshot : null,
+    snapshot: row.target_type === 'message' ? messageMetadata(row.snapshot) : privateSnapshot(row.snapshot),
     status: row.status,
     status_history: (row.status_history || []).map((entry) => ({
       from: entry.from,
@@ -128,24 +142,66 @@ async function submitReport(body) {
   }
 }
 
-async function listReports({ status, targetType } = {}) {
-  const query = {};
-  if (status) query.status = String(status);
-  if (targetType) query.target_type = String(targetType);
+const outstandingStatuses = ['pending', 'under_review'];
+const unresolved = { status: { $in: outstandingStatuses } };
 
-  const rows = await Report.find(query).sort({ created_at: -1 }).limit(50).lean();
+async function getReport(id) {
+  if (!/^[a-f0-9]{64}$/.test(id)) return null;
+  const row = await Report.findById(id).lean();
+  return row && present(row);
+}
+
+// Return a bounded projection even when every snapshot is at the byte limit.
+// Keep message text, attachment references, notes and reporter statements off lists.
+async function listReports({ status, targetType, outstanding = false } = {}) {
+  const query = outstanding ? { ...unresolved } : {};
+  if (status) {
+    if (!(outstanding ? outstandingStatuses : STATUSES).includes(status)) return { error: 'Invalid status.' };
+    query.status = status;
+  }
+  if (targetType) {
+    if (!TARGET_TYPES.includes(targetType)) return { error: 'Invalid target type.' };
+    query.target_type = targetType;
+  }
+  const direction = outstanding ? 1 : -1;
+  const [rows, unresolvedCount, oldest] = await Promise.all([
+    Report.aggregate([
+      { $match: query }, { $sort: { created_at: direction, _id: direction } }, { $limit: 50 },
+      { $project: {
+        _id: 0, id: '$_id', revision: { $ifNull: ['$revision', 1] },
+        status: 1, created_at: 1, target_type: 1, target_id: 1, report_type: 1,
+        reporter: 1,
+        reporter_count: { $max: [1, { $size: { $ifNull: ['$reporters', []] } }] },
+        reporters: { $map: {
+          input: { $slice: [{ $ifNull: ['$reporters', []] }, 20] }, as: 'p',
+          in: { id: '$p.id', name: '$p.name', report_type: '$p.report_type' },
+        } },
+        target_label: { $substrCP: [{ $convert: {
+          input: { $switch: { branches: [
+            { case: { $eq: ['$target_type', 'user'] }, then: '$snapshot.username' },
+            { case: { $eq: ['$target_type', 'catchup'] }, then: '$snapshot.event_name' },
+          ], default: '$target_id' } }, to: 'string', onNull: '', onError: '',
+        } }, 0, 80] },
+        has_evidence: { $or: [
+          { $toBool: '$screenshot' },
+          { $anyElementTrue: [{ $map: { input: { $ifNull: ['$reporters', []] }, as: 'p', in: { $toBool: '$p.screenshot' } } }] },
+        ] },
+      } },
+    ]),
+    Report.countDocuments(unresolved),
+    Report.findOne(unresolved).sort({ created_at: 1, _id: 1 }).select('created_at').lean(),
+  ]);
   return {
-    count: rows.length,
-    results: rows.map(present),
+    count: rows.length, results: rows, unresolvedCount,
+    oldestUnresolvedAt: oldest?.created_at ?? null,
   };
 }
 
-/**
- * Move a report to another status and record who did it. Any status can follow any other,
- * so a mistake can be undone. The write only applies if the status is still the one the
- * admin was looking at, so two admins cannot silently overwrite each other.
- */
 async function changeStatus(id, body) {
+  const expected = body?.expectedRevision;
+  if (!Number.isSafeInteger(expected) || expected < 1 || expected >= Number.MAX_SAFE_INTEGER) {
+    return { ok: false, httpStatus: 400, error: 'A positive expectedRevision is required.' };
+  }
   const status = body?.status;
   const admin = typeof body?.admin === 'string' ? body.admin.trim() : '';
   const note = typeof body?.note === 'string' ? body.note.trim() : '';
@@ -160,22 +216,28 @@ async function changeStatus(id, body) {
     return { ok: false, httpStatus: 400, error: 'note must be 500 characters or fewer.' };
   }
 
-  const row = await Report.findById(id).lean();
+  const row = await Report.findById(id).select('status revision').lean();
   if (!row) return { ok: false, httpStatus: 404, error: 'Report not found.' };
+  const conflict = { ok: false, httpStatus: 409,
+    error: 'This report has been updated since you opened it. Refresh to see the latest changes.' };
+  if ((row.revision ?? 1) !== expected) return conflict;
   if (row.status === status) {
     return { ok: false, httpStatus: 409, error: 'The report already has this status.' };
   }
 
   const entry = { from: row.status, to: status, admin, note, at: new Date() };
   const updated = await Report.findOneAndUpdate(
-    { _id: id, status: row.status },
-    { $set: { status }, $push: { status_history: entry } },
+    // Existing unversioned records start at revision one. The same atomic
+    // compare-and-set promotes them directly to two on the first edit.
+    { _id: id, status: row.status, ...(expected === 1
+      ? { $or: [{ revision: 1 }, { revision: { $exists: false } }] }
+      : { revision: expected }) },
+    { $set: { status, revision: expected + 1 }, $push: { status_history: entry } },
     { new: true },
   ).lean();
-  if (!updated) {
-    return { ok: false, httpStatus: 409, error: 'The report was changed by someone else. Reload and try again.' };
-  }
-  return { ok: true, httpStatus: 200, report: present(updated) };
+  if (!updated) return conflict;
+  const { id: reportId, status: current, status_history, revision } = present(updated);
+  return { ok: true, httpStatus: 200, report: { id: reportId, status: current, status_history, revision } };
 }
 
-module.exports = { submitReport, listReports, changeStatus };
+module.exports = { submitReport, listReports, getReport, changeStatus };

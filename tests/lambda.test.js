@@ -11,6 +11,9 @@ const prefix = '/orbit-reports/prod/';
 const key = 'test-only-secret';
 const uri = 'mongodb://example.invalid/reports';
 const parameters = [
+  { Name: prefix + 'EVIDENCE_SIGNING_KEY', Type: 'SecureString', Value: 'signing' },
+  { Name: prefix + 'REPORT_READ_KEY', Type: 'SecureString', Value: 'read' },
+  { Name: prefix + 'REPORT_STATUS_KEY', Type: 'SecureString', Value: 'edit' },
   { Name: prefix + 'REPORT_API_KEY', Type: 'SecureString', Value: key },
   { Name: prefix + 'MONGODB_URI', Type: 'SecureString', Value: uri },
 ];
@@ -52,8 +55,8 @@ afterEach(() => {
 test('fails closed for missing, blank or unencrypted secrets and retries initialization', async () => {
   mockSend.mockRejectedValueOnce(new Error(key + uri))
     .mockResolvedValueOnce({ Parameters: [parameters[0]] })
-    .mockResolvedValueOnce({ Parameters: [{ ...parameters[0], Value: ' ' }, parameters[1]] })
-    .mockResolvedValueOnce({ Parameters: [parameters[0], { ...parameters[1], Type: 'String' }] });
+    .mockResolvedValueOnce({ Parameters: [{ ...parameters[0], Value: ' ' }, ...parameters.slice(1)] })
+    .mockResolvedValueOnce({ Parameters: [{ ...parameters[0], Type: 'String' }, ...parameters.slice(1)] });
   for (let i = 0; i < 4; i++) {
     const response = await handler(health);
     expect(response.statusCode).toBe(503);
@@ -67,7 +70,7 @@ test('fails closed for missing, blank or unencrypted secrets and retries initial
   expect(JSON.parse(response.body)).toEqual({ ok: true });
   expect(mongoose.connect).not.toHaveBeenCalled();
   expect(mockSend).toHaveBeenCalledWith({ input: {
-    Names: [prefix + 'MONGODB_URI', prefix + 'REPORT_API_KEY'],
+    Names: [prefix + 'MONGODB_URI', prefix + 'REPORT_API_KEY', prefix + 'REPORT_READ_KEY', prefix + 'REPORT_STATUS_KEY', prefix + 'EVIDENCE_SIGNING_KEY'],
     WithDecryption: true,
   } });
 });
@@ -90,6 +93,30 @@ test('adapts HTTP API v2, retries Mongo failures, and reuses the warm connection
   expect((await handler(event('POST', '/reports', {}, {}))).statusCode).toBe(401);
   expect((await handler(health)).statusCode).toBe(200);
   expect(connect).toHaveBeenCalledTimes(2);
-  expect(connect).toHaveBeenCalledWith(uri, expect.objectContaining({ maxPoolSize: 2 }));
+  expect(connect).toHaveBeenCalledWith(uri, expect.objectContaining({
+    maxPoolSize: 2, autoCreate: false, autoIndex: false,
+  }));
   expect(mockSend).toHaveBeenCalledTimes(1);
+});
+
+test('checks templated routes and rejects the worker key before connecting', async () => {
+  for (const [method, suffix] of [['GET', ''], ['PATCH', '/status']]) {
+    const req = event(method, '/reports/' + 'a'.repeat(64) + suffix, { 'x-api-key': key });
+    req.routeKey = method + ' /reports/{id}' + suffix;
+    expect((await handler(req)).statusCode).toBe(401);
+    req.rawPath += '/extra';
+    expect((await handler(req)).statusCode).toBe(404);
+  }
+  expect(mongoose.connect).not.toHaveBeenCalled();
+});
+
+test('a scoped editor still needs the published status switch', async () => {
+  const req = event('PATCH', '/reports/' + 'a'.repeat(64) + '/status', { 'x-api-key': 'edit' }, {});
+  req.routeKey = 'PATCH /reports/{id}/status';
+  process.env.REPORT_STATUS_UPDATES_ENABLED = 'false';
+  expect((await handler(req)).statusCode).toBe(403);
+  expect(mongoose.connect).not.toHaveBeenCalled();
+  process.env.REPORT_STATUS_UPDATES_ENABLED = 'true';
+  expect((await handler(req)).statusCode).toBe(400);
+  expect(mongoose.connect).toHaveBeenCalledTimes(1);
 });

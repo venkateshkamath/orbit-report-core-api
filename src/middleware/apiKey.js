@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const config = require('../config');
 
 function keysMatch(received, expected) {
   const left = Buffer.from(String(received));
@@ -8,20 +7,20 @@ function keysMatch(received, expected) {
   return crypto.timingSafeEqual(left, right);
 }
 
-/**
- * Service credential for the Orbit backend. A user JWT is not accepted here.
- * The key is read on each request so tests can set it before the first call.
- */
+// The dispatch secret authorizes ingestion only. Refuse ambiguous configurations.
+const keys = { POST: 'REPORT_API_KEY', GET: 'REPORT_READ_KEY', PATCH: 'REPORT_STATUS_KEY' };
+
+function authorized(method, received) {
+  const expected = process.env[keys[method]];
+  return Boolean(expected?.trim() && received && keysMatch(received, expected) &&
+    Object.values(keys).every(name => name === keys[method] || process.env[name] !== expected));
+}
+
 function requireApiKey(req, res, next) {
-  const expected = process.env.REPORT_API_KEY || config.REPORT_API_KEY;
-  const received = req.headers['x-api-key'];
-
-  if (!expected || !received || !keysMatch(received, expected)) {
-    res.status(401).json({ error: 'Unauthorized.' });
-    return;
+  if (!authorized(req.method, req.headers['x-api-key'])) {
+    return res.status(401).json({ error: 'Unauthorized.' });
   }
-
   next();
 }
 
-module.exports = { requireApiKey, keysMatch };
+module.exports = { requireApiKey, authorized, keysMatch };
