@@ -180,6 +180,12 @@ describe('POST /reports', () => {
 });
 
 describe('PATCH /reports/:id/status', () => {
+  const previousFlag = process.env.REPORT_STATUS_UPDATES_ENABLED;
+  beforeAll(() => { process.env.REPORT_STATUS_UPDATES_ENABLED = 'true'; });
+  afterAll(() => {
+    if (previousFlag === undefined) delete process.env.REPORT_STATUS_UPDATES_ENABLED;
+    else process.env.REPORT_STATUS_UPDATES_ENABLED = previousFlag;
+  });
   const key = () => process.env.REPORT_API_KEY;
   const statusPath = (id) => API_ENDPOINTS.changeReportStatus.path.replace(':id', id);
 

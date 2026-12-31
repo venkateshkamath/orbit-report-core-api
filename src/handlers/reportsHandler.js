@@ -26,6 +26,10 @@ async function getDetail(req, res) {
 }
 
 async function updateReportStatus(req, res) {
+  // Standalone Express and Lambda must both default to read-only.
+  if (process.env.REPORT_STATUS_UPDATES_ENABLED !== 'true') {
+    return res.status(403).json({ error: 'Status changes are disabled.' });
+  }
   const result = await changeStatus(req.params.id, req.body);
   if (!result.ok) {
     res.status(result.httpStatus).json({ error: result.error });

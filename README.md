@@ -29,7 +29,7 @@ Screenshots are private opaque references. The top-level `reporter`, `report_typ
 | --- | --- | --- |
 | `user` | reporter + user | Public profile, plus up to 5 catchups that person hosts from the past 7 days. Each catchup has an id, name, start time, and cover image. |
 | `catchup` | catchup, shared by every reporter | Name, description, start time, place, host, and cover image. A missing image is `null`. |
-| `message` | reporter + message | Message text, sender, and the catchup plus host when the chat belongs to a catchup. A direct message has `event: null`. |
+| `message` | reporter + message | Sender, time, message type and related chat or event identifiers. Chat text and attachments are excluded. The reporter may provide a statement and separate private evidence. |
 
 A second person reporting the same catchup is appended to `reporters`. The same person reporting again does not add a second entry. User and message reports stay one document per reporter.
 
@@ -47,7 +47,9 @@ All routes except health require `x-api-key`.
 
 `GET /reports/{id}` retrieves a full report. `GET /reports/{id}/evidence/{token}` verifies the attachment belongs to that report and returns JPEG bytes encoded as base64. These reads require REPORT_READ_KEY. The ingestion key cannot read evidence.
 
-`PATCH /reports/{id}/status` requires REPORT_STATUS_KEY and a positive integer expectedRevision. New records start at revision 1. Stale edits return 409. The AWS release requires explicit enable_report_status_updates and the web server requires REPORT_STATUS_UPDATES_ENABLED=true.
+`PATCH /reports/{id}/status` requires REPORT_STATUS_KEY and a positive integer expectedRevision. New records start at revision 1. Stale edits return 409. Express and Lambda both require REPORT_STATUS_UPDATES_ENABLED=true. Keep editing disabled on both the API and dashboard for this release.
+
+Production startup does not create collections, build indexes or migrate statuses. Verify the indexes in `src/models/report.js` separately before launch. Only the validated local evidence sandbox can initialize its own schema.
 
 ## Run locally
 

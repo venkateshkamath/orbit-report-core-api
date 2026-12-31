@@ -93,7 +93,9 @@ test('adapts HTTP API v2, retries Mongo failures, and reuses the warm connection
   expect((await handler(event('POST', '/reports', {}, {}))).statusCode).toBe(401);
   expect((await handler(health)).statusCode).toBe(200);
   expect(connect).toHaveBeenCalledTimes(2);
-  expect(connect).toHaveBeenCalledWith(uri, expect.objectContaining({ maxPoolSize: 2 }));
+  expect(connect).toHaveBeenCalledWith(uri, expect.objectContaining({
+    maxPoolSize: 2, autoCreate: false, autoIndex: false,
+  }));
   expect(mockSend).toHaveBeenCalledTimes(1);
 });
 

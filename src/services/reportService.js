@@ -1,6 +1,7 @@
 const { Report, STATUSES, TARGET_TYPES, REPORT_TYPES, reportId } = require('../models/report');
 
 const { validId } = require('./evidence');
+const { messageMetadata } = require('./messageMetadata');
 
 // No external media links are returned from a report. Existing public uploads
 // must be migrated separately. Never fetch arbitrary URLs supplied in reports.
@@ -50,7 +51,7 @@ function readReport(body) {
       report_type: reportType,
       description,
       screenshot,
-      snapshot,
+      snapshot: targetType === 'message' ? messageMetadata(snapshot) : snapshot,
       status: 'pending',
     },
   };
@@ -74,7 +75,7 @@ function present(row) {
     report_type: row.report_type,
     description: row.description,
     screenshot: validId(row.screenshot) ? row.screenshot : null,
-    snapshot: privateSnapshot(row.snapshot),
+    snapshot: row.target_type === 'message' ? messageMetadata(row.snapshot) : privateSnapshot(row.snapshot),
     status: row.status,
     status_history: (row.status_history || []).map((entry) => ({
       from: entry.from,

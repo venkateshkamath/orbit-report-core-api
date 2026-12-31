@@ -39,6 +39,8 @@ function initialize() {
 async function connectDatabase() {
   if (mongoose.connection.readyState === 1) return;
   connecting ??= mongoose.connect(process.env.MONGODB_URI, {
+    autoCreate: false,
+    autoIndex: false,
     maxPoolSize: Number(process.env.REPORT_DB_POOL_SIZE || 1),
     serverSelectionTimeoutMS: 5000,
     connectTimeoutMS: 5000,
