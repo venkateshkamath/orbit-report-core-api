@@ -53,10 +53,19 @@ Production startup does not create collections, build indexes or migrate statuse
 
 ## Run locally
 
-Node 22 or newer. Use a database that is not the Orbit app database.
+Use Node 22 or newer and a separate reports database. For a new setup, copy
+`.env.example` to `.env`. Keep your existing `.env` if you have one.
 
 ```bash
-cp .env.example .env
+node -e "for (let i = 0; i < 3; i++) console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Put one generated value in each of `REPORT_API_KEY`, `REPORT_READ_KEY` and
+`REPORT_STATUS_KEY` in `.env`. Keep all three distinct, even when status
+editing is disabled. If you already have a local `.env`, keep your existing
+keys and generate only the missing ones. Restart the server after editing `.env`.
+
+```bash
 npm install
 npm run dev
 ```
